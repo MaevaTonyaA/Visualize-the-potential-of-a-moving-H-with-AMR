@@ -1,0 +1,2180 @@
+
+================================================================================
+FICHIER : src\01_potentiel.py
+================================================================================
+
+import math
+import matplotlib.pyplot as plt
+
+# paramètres de la boîte (100 fm) et du proton (1 fm)
+L_phys = 1e-13
+R0_phys = 1e-15
+R0 = R0_phys / L_phys  # rayon sans dimension = 0.01
+
+# potentiel régularisé pour éviter la division par zéro au centre
+def potentiel_reg(x, y, xp, yp):
+    dx = x - xp
+    dy = y - yp
+    r = math.sqrt(dx * dx + dy * dy)
+
+    if r > R0:
+        return 1.0 / r
+    else:
+        return (3.0 - (r / R0) ** 2) / (2.0 * R0)
+
+# coupe horizontale passant par le proton au centre (0.5, 0.5)
+xp = 0.5
+yp = 0.5
+liste_x = []
+liste_phi = []
+
+for i in range(1001):
+    x = i / 1000.0
+    phi = potentiel_reg(x, yp, xp, yp)
+    liste_x.append(x * 100)  # passage en fm
+    liste_phi.append(phi)
+
+val_centre = potentiel_reg(0.5, 0.5, xp, yp)
+val_bord = potentiel_reg(0.51, 0.5, xp, yp)
+print("Valeur au centre du proton (r = 0)  :", round(val_centre, 1))
+print("Valeur au bord du proton   (r = R0) :", round(val_bord, 1))
+
+# tracé du graphique
+plt.figure(figsize=(7, 4))
+plt.plot(liste_x, liste_phi, color="crimson", linewidth=2)
+plt.axvline(49, color="gray", linestyle="--", label="Bords du proton (±1 fm)")
+plt.axvline(51, color="gray", linestyle="--")
+plt.xlabel("Position x [fm]")
+plt.ylabel(r"Potentiel adimensionné $\tilde{\varphi}$")
+plt.title("Test 1 : Profil du potentiel")
+plt.legend()
+plt.grid(True, alpha=0.3)
+plt.savefig("figures/01_potentiel_1d.png", dpi=200, bbox_inches="tight")
+plt.show()
+
+================================================================================
+FICHIER : src\02_erreur_maille.py
+================================================================================
+
+import math
+import matplotlib.pyplot as plt
+
+# paramètres de la boîte (100 fm) et du proton (1 fm)
+L_phys = 1e-13
+R0_phys = 1e-15
+R0 = R0_phys / L_phys
+
+def potentiel_reg(x, y, xp, yp):
+    dx = x - xp
+    dy = y - yp
+    r = math.sqrt(dx * dx + dy * dy)
+
+    if r > R0:
+        return 1.0 / r
+    else:
+        return (3.0 - (r / R0) ** 2) / (2.0 * R0)
+
+# interpolation bilinéaire entre les 4 coins d'une maille (xi et eta entre 0 et 1)
+def valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd):
+    return (
+        (1.0 - xi) * (1.0 - eta) * p_bg
+        + xi * (1.0 - eta) * p_bd
+        + (1.0 - xi) * eta * p_hg
+        + xi * eta * p_hd
+    )
+
+# écart max entre le vrai potentiel et la dalle plate sur 5 points de la maille
+def calculer_erreur_maille(xmin, xmax, ymin, ymax, xp, yp):
+    p_bg = potentiel_reg(xmin, ymin, xp, yp)
+    p_bd = potentiel_reg(xmax, ymin, xp, yp)
+    p_hg = potentiel_reg(xmin, ymax, xp, yp)
+    p_hd = potentiel_reg(xmax, ymax, xp, yp)
+
+    points_test = [
+        (0.50, 0.50),
+        (0.25, 0.25),
+        (0.75, 0.25),
+        (0.25, 0.75),
+        (0.75, 0.75)
+    ]
+
+    erreur_max = 0.0
+    for xi, eta in points_test:
+        x_point = xmin + xi * (xmax - xmin)
+        y_point = ymin + eta * (ymax - ymin)
+
+        phi_plat = valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd)
+        phi_vrai = potentiel_reg(x_point, y_point, xp, yp)
+        erreur = abs(phi_vrai - phi_plat)
+
+        if erreur > erreur_max:
+            erreur_max = erreur
+
+    return erreur_max
+
+# test sur 3 mailles de taille 0.2 x 0.2 avec le proton au centre
+x_proton, y_proton = 0.5, 0.5
+
+err_loin = calculer_erreur_maille(0.0, 0.2, 0.0, 0.2, x_proton, y_proton)
+err_proche = calculer_erreur_maille(0.2, 0.4, 0.4, 0.6, x_proton, y_proton)
+err_centre = calculer_erreur_maille(0.4, 0.6, 0.4, 0.6, x_proton, y_proton)
+
+print("--- COMPARAISON DES ERREURS PAR MAILLE ---")
+print("1. Maille loin du proton   :", round(err_loin, 4))
+print("2. Maille proche du proton :", round(err_proche, 4))
+print("3. Maille sur le proton    :", round(err_centre, 2))
+
+# affichage des 3 mailles dans la boîte
+fig, ax = plt.subplots(figsize=(6, 6))
+
+mailles_test = [
+    (0.0, 0.2, 0.0, 0.2, "seagreen", f"Loin\nErr = {round(err_loin, 3)}"),
+    (0.2, 0.4, 0.4, 0.6, "darkorange", f"Proche\nErr = {round(err_proche, 2)}"),
+    (0.4, 0.6, 0.4, 0.6, "crimson", f"Sur proton\nErr = {round(err_centre, 1)}")
+]
+
+for xmin, xmax, ymin, ymax, couleur, texte in mailles_test:
+    largeur = (xmax - xmin) * 100
+    hauteur = (ymax - ymin) * 100
+    carre = plt.Rectangle((xmin * 100, ymin * 100), largeur, hauteur,
+                          facecolor=couleur, alpha=0.25, edgecolor=couleur, linewidth=2)
+    ax.add_patch(carre)
+    ax.text((xmin + xmax) * 50, (ymin + ymax) * 50, texte,
+            ha="center", va="center", fontweight="bold", fontsize=9)
+
+proton = plt.Circle((50, 50), 1.0, color="black", label="Proton (R0 = 1 fm)")
+ax.add_patch(proton)
+
+ax.set_xlim(0, 100)
+ax.set_ylim(0, 100)
+ax.set_aspect("equal")
+ax.set_xlabel("Position x [fm]")
+ax.set_ylabel("Position y [fm]")
+ax.set_title("Test 2 : Détection automatique de la courbure")
+ax.legend()
+plt.grid(True, alpha=0.3)
+plt.savefig("figures/02_erreur_maille.png", dpi=200, bbox_inches="tight")
+plt.show()
+
+================================================================================
+FICHIER : src\03_quadtree_statique.py
+================================================================================
+
+import math
+import time
+import matplotlib.pyplot as plt
+
+# paramètres de la boîte (100 fm) et du proton (1 fm)
+L_phys = 1e-13
+R0_phys = 1e-15
+R0 = R0_phys / L_phys
+
+# position décentrée du proton pour tester la détection automatique
+x_proton, y_proton = 0.42, 0.58
+
+# réglages du découpage adaptatif (quadtree)
+N_base = 8          # grille de départ 8x8
+niveau_max = 7      # max 7 découpages -> taille min = 1/1024
+seuil_eps = 0.25    # erreur max tolérée sur une maille
+
+def potentiel_reg(x, y, xp, yp):
+    dx = x - xp
+    dy = y - yp
+    r = math.sqrt(dx * dx + dy * dy)
+
+    if r > R0:
+        return 1.0 / r
+    else:
+        return (3.0 - (r / R0) ** 2) / (2.0 * R0)
+
+def valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd):
+    return (
+        (1.0 - xi) * (1.0 - eta) * p_bg
+        + xi * (1.0 - eta) * p_bd
+        + (1.0 - xi) * eta * p_hg
+        + xi * eta * p_hd
+    )
+
+def calculer_erreur_maille(xmin, xmax, ymin, ymax, xp, yp):
+    p_bg = potentiel_reg(xmin, ymin, xp, yp)
+    p_bd = potentiel_reg(xmax, ymin, xp, yp)
+    p_hg = potentiel_reg(xmin, ymax, xp, yp)
+    p_hd = potentiel_reg(xmax, ymax, xp, yp)
+
+    # 9 points de test : centre, 4 quarts et milieux des 4 côtés
+    points_test = [
+        (0.50, 0.50),
+        (0.25, 0.25),
+        (0.75, 0.25),
+        (0.25, 0.75),
+        (0.75, 0.75),
+        (0.50, 0.00),
+        (0.50, 1.00),
+        (0.00, 0.50),
+        (1.00, 0.50)
+    ]
+
+    erreur_max = 0.0
+    for xi, eta in points_test:
+        x_point = xmin + xi * (xmax - xmin)
+        y_point = ymin + eta * (ymax - ymin)
+
+        phi_plat = valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd)
+        phi_vrai = potentiel_reg(x_point, y_point, xp, yp)
+        erreur = abs(phi_vrai - phi_plat)
+
+        if erreur > erreur_max:
+            erreur_max = erreur
+
+    return erreur_max
+
+# fonction récursive qui coupe une maille en 4 tant que l'erreur est trop grande
+def subdiviser(xmin, xmax, ymin, ymax, niveau, xp, yp, mailles_finales):
+    erreur = calculer_erreur_maille(xmin, xmax, ymin, ymax, xp, yp)
+
+    if erreur > seuil_eps and niveau < niveau_max:
+        xmid = 0.5 * (xmin + xmax)
+        ymid = 0.5 * (ymin + ymax)
+
+        subdiviser(xmin, xmid, ymin, ymid, niveau + 1, xp, yp, mailles_finales)
+        subdiviser(xmid, xmax, ymin, ymid, niveau + 1, xp, yp, mailles_finales)
+        subdiviser(xmin, xmid, ymid, ymax, niveau + 1, xp, yp, mailles_finales)
+        subdiviser(xmid, xmax, ymid, ymax, niveau + 1, xp, yp, mailles_finales)
+    else:
+        mailles_finales.append((xmin, xmax, ymin, ymax, niveau))
+
+# création de la grille 8x8 de départ puis lancement du découpage
+def generer_maillage_amr(xp, yp):
+    mailles_finales = []
+    largeur_base = 1.0 / N_base
+
+    for i in range(N_base):
+        for j in range(N_base):
+            xmin = i * largeur_base
+            xmax = (i + 1) * largeur_base
+            ymin = j * largeur_base
+            ymax = (j + 1) * largeur_base
+            subdiviser(xmin, xmax, ymin, ymax, 0, xp, yp, mailles_finales)
+
+    return mailles_finales
+
+# lancement du calcul et bilan dans le terminal
+t_debut = time.perf_counter()
+mailles = generer_maillage_amr(x_proton, y_proton)
+temps_ms = (time.perf_counter() - t_debut) * 1000
+
+nb_unif_1D = N_base * (2 ** niveau_max)
+nb_unif_2D = nb_unif_1D ** 2
+nb_amr = len(mailles)
+
+print("--- BILAN DU MAILLAGE ADAPTATIF (STATIQUE) ---")
+print("Nombre de mailles AMR         :", nb_amr)
+print("Grille uniforme équivalente   :", nb_unif_2D, "mailles (1024 x 1024)")
+print("Gain en nombre de mailles     :", round(nb_unif_2D / nb_amr, 1), "fois moins de mailles")
+print("Temps de calcul du maillage   :", round(temps_ms, 1), "ms")
+
+# affichage 2D du maillage (vue globale à gauche, zoom à droite)
+cmap = plt.get_cmap("inferno")
+norm = plt.Normalize(vmin=0.0, vmax=150.0)
+
+fig, axes = plt.subplots(1, 2, figsize=(13, 5.5))
+
+for idx, ax in enumerate(axes):
+    for xmin, xmax, ymin, ymax, niv in mailles:
+        xc = 0.5 * (xmin + xmax)
+        yc = 0.5 * (ymin + ymax)
+        val_phi = potentiel_reg(xc, yc, x_proton, y_proton)
+
+        largeur = (xmax - xmin) * 100
+        hauteur = (ymax - ymin) * 100
+        carre = plt.Rectangle((xmin * 100, ymin * 100), largeur, hauteur,
+                              facecolor=cmap(norm(val_phi)),
+                              edgecolor="white", linewidth=0.35)
+        ax.add_patch(carre)
+
+    sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+    sm.set_array([])
+    fig.colorbar(sm, ax=ax, label=r"Potentiel adimensionné $\tilde{\varphi}$")
+
+    cercle_proton = plt.Circle((x_proton * 100, y_proton * 100), R0 * 100,
+                               fill=False, edgecolor="cyan", linestyle="--", linewidth=1.5,
+                               label="Bord du proton (R0 = 1 fm)")
+    ax.add_patch(cercle_proton)
+
+    ax.set_aspect("equal")
+    ax.set_xlabel("Position x [fm]")
+    ax.set_ylabel("Position y [fm]")
+    ax.legend(loc="upper right")
+
+    if idx == 0:
+        ax.set_title("Vue globale de la boîte (100 × 100 fm)")
+        ax.set_xlim(0, 100)
+        ax.set_ylim(0, 100)
+    else:
+        ax.set_title("Zoom sur le proton (fenêtre de 12 × 12 fm)")
+        ax.set_xlim(x_proton * 100 - 6, x_proton * 100 + 6)
+        ax.set_ylim(y_proton * 100 - 6, y_proton * 100 + 6)
+
+plt.tight_layout()
+plt.savefig("figures/03_maillage_statique.png", dpi=200, bbox_inches="tight")
+
+# comptage des mailles et de la surface occupée par niveau
+niveaux = list(range(niveau_max + 1))
+nb_par_niv = []
+surf_pct_niv = []
+
+for n in niveaux:
+    compteur = 0
+    surface = 0.0
+    for xmin, xmax, ymin, ymax, niv in mailles:
+        if niv == n:
+            compteur += 1
+            surface += (xmax - xmin) * (ymax - ymin) * 100.0
+    nb_par_niv.append(compteur)
+    surf_pct_niv.append(surface)
+
+print("\n--- RÉPARTITION PAR NIVEAU DE RAFFINEMENT ---")
+for n in niveaux:
+    print(f"Niveau {n} : {nb_par_niv[n]:4d} mailles | {surf_pct_niv[n]:6.2f} % de la surface")
+
+# tracé des histogrammes par niveau
+fig_hist, (ax_h1, ax_h2) = plt.subplots(1, 2, figsize=(12.5, 5.0))
+palette = plt.get_cmap("plasma")
+couleurs_barres = []
+for i in range(len(niveaux)):
+    pos = 0.15 + i * 0.70 / (len(niveaux) - 1)
+    couleurs_barres.append(palette(pos))
+
+barres1 = ax_h1.bar(niveaux, nb_par_niv, color=couleurs_barres, edgecolor="black", linewidth=0.7)
+ax_h1.set_xlabel("Niveau de subdivision (0 = grille 8×8, 7 = finesse 1/1024)")
+ax_h1.set_ylabel("Nombre de mailles")
+ax_h1.set_title("Distribution du nombre de mailles par niveau")
+ax_h1.set_xticks(niveaux)
+ax_h1.set_ylim(0, max(nb_par_niv) * 1.15)
+ax_h1.grid(axis="y", alpha=0.3)
+
+for rect, nb in zip(barres1, nb_par_niv):
+    ax_h1.text(rect.get_x() + rect.get_width() / 2.0, rect.get_height() + max(nb_par_niv) * 0.02,
+               f"{nb}", ha="center", va="bottom", fontsize=9, fontweight="bold")
+
+barres2 = ax_h2.bar(niveaux, surf_pct_niv, color=couleurs_barres, edgecolor="black", linewidth=0.7)
+ax_h2.set_xlabel("Niveau de subdivision (0 = grille 8×8, 7 = finesse 1/1024)")
+ax_h2.set_ylabel("Surface du domaine occupée [%]")
+ax_h2.set_title("Part de la surface totale couverte par niveau")
+ax_h2.set_xticks(niveaux)
+ax_h2.set_ylim(0, max(surf_pct_niv) * 1.15)
+ax_h2.grid(axis="y", alpha=0.3)
+
+for rect, sp in zip(barres2, surf_pct_niv):
+    label_sp = f"{sp:.1f}%" if sp >= 0.1 else f"{sp:.2f}%"
+    ax_h2.text(rect.get_x() + rect.get_width() / 2.0, rect.get_height() + max(surf_pct_niv) * 0.02,
+               label_sp, ha="center", va="bottom", fontsize=8.5, fontweight="bold")
+
+plt.tight_layout()
+plt.savefig("figures/03b_repartition_niveaux.png", dpi=200, bbox_inches="tight")
+plt.close(fig_hist)
+print("Figure enregistrée : figures/03b_repartition_niveaux.png")
+
+plt.show()
+
+================================================================================
+FICHIER : src\04_quadtree_dynamique.py
+================================================================================
+
+import math
+import random
+import matplotlib.pyplot as plt
+from matplotlib.animation import FuncAnimation
+
+random.seed(42)
+
+# paramètres de la boîte (100 fm) et du proton (1 fm)
+L_phys = 1e-13
+R0_phys = 1e-15
+R0 = R0_phys / L_phys
+
+# réglages du maillage adaptatif
+N_base = 8
+niveau_max = 7
+seuil_eps = 0.25
+
+# position et direction de départ du proton (cachées au maillage)
+xp = random.uniform(0.15, 0.85)
+yp = random.uniform(0.15, 0.85)
+direction = random.uniform(0.0, 2.0 * math.pi)
+
+# déplace le proton au hasard avec rebond sur les bords de la boîte
+def deplacer_aleatoirement(x_actuel, y_actuel, dir_actuelle):
+    dir_actuelle = dir_actuelle + random.uniform(-0.9, 0.9)
+    pas = 0.035  # déplacement de 3.5 fm par image
+
+    nouveau_x = x_actuel + pas * math.cos(dir_actuelle)
+    nouveau_y = y_actuel + pas * math.sin(dir_actuelle)
+
+    if nouveau_x < 0.05:
+        dir_actuelle = math.pi - dir_actuelle
+        nouveau_x = 0.05
+    elif nouveau_x > 0.95:
+        dir_actuelle = math.pi - dir_actuelle
+        nouveau_x = 0.95
+
+    if nouveau_y < 0.05:
+        dir_actuelle = -dir_actuelle
+        nouveau_y = 0.05
+    elif nouveau_y > 0.95:
+        dir_actuelle = -dir_actuelle
+        nouveau_y = 0.95
+
+    return nouveau_x, nouveau_y, dir_actuelle
+
+# capteur de potentiel : le maillage l'interroge sans connaître xp ni yp
+def mesurer_potentiel(x, y):
+    dx = x - xp
+    dy = y - yp
+    r = math.sqrt(dx * dx + dy * dy)
+
+    if r > R0:
+        return 1.0 / r
+    else:
+        return (3.0 - (r / R0) ** 2) / (2.0 * R0)
+
+def valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd):
+    return (
+        (1.0 - xi) * (1.0 - eta) * p_bg
+        + xi * (1.0 - eta) * p_bd
+        + (1.0 - xi) * eta * p_hg
+        + xi * eta * p_hd
+    )
+
+def calculer_erreur_maille(xmin, xmax, ymin, ymax):
+    p_bg = mesurer_potentiel(xmin, ymin)
+    p_bd = mesurer_potentiel(xmax, ymin)
+    p_hg = mesurer_potentiel(xmin, ymax)
+    p_hd = mesurer_potentiel(xmax, ymax)
+
+    points_test = [
+        (0.50, 0.50),
+        (0.25, 0.25),
+        (0.75, 0.25),
+        (0.25, 0.75),
+        (0.75, 0.75),
+        (0.50, 0.00),
+        (0.50, 1.00),
+        (0.00, 0.50),
+        (1.00, 0.50)
+    ]
+
+    erreur_max = 0.0
+    for xi, eta in points_test:
+        x_point = xmin + xi * (xmax - xmin)
+        y_point = ymin + eta * (ymax - ymin)
+
+        phi_plat = valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd)
+        phi_vrai = mesurer_potentiel(x_point, y_point)
+        erreur = abs(phi_vrai - phi_plat)
+
+        if erreur > erreur_max:
+            erreur_max = erreur
+
+    return erreur_max
+
+def subdiviser(xmin, xmax, ymin, ymax, niveau, mailles_finales):
+    erreur = calculer_erreur_maille(xmin, xmax, ymin, ymax)
+
+    if erreur > seuil_eps and niveau < niveau_max:
+        xmid = 0.5 * (xmin + xmax)
+        ymid = 0.5 * (ymin + ymax)
+        subdiviser(xmin, xmid, ymin, ymid, niveau + 1, mailles_finales)
+        subdiviser(xmid, xmax, ymin, ymid, niveau + 1, mailles_finales)
+        subdiviser(xmin, xmid, ymid, ymax, niveau + 1, mailles_finales)
+        subdiviser(xmid, xmax, ymid, ymax, niveau + 1, mailles_finales)
+    else:
+        mailles_finales.append((xmin, xmax, ymin, ymax, niveau))
+
+def generer_maillage_amr():
+    mailles_finales = []
+    largeur_base = 1.0 / N_base
+
+    for i in range(N_base):
+        for j in range(N_base):
+            xmin = i * largeur_base
+            xmax = (i + 1) * largeur_base
+            ymin = j * largeur_base
+            ymax = (j + 1) * largeur_base
+            subdiviser(xmin, xmax, ymin, ymax, 0, mailles_finales)
+
+    return mailles_finales
+
+# préparation de l'animation
+nb_images = 45
+trace_x = []
+trace_y = []
+
+cmap = plt.get_cmap("inferno")
+norm = plt.Normalize(vmin=0.0, vmax=150.0)
+
+fig, ax = plt.subplots(figsize=(6.5, 6.5))
+sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+sm.set_array([])
+fig.colorbar(sm, ax=ax, label=r"Potentiel adimensionné $\tilde{\varphi}$")
+
+def mettre_a_jour(frame):
+    global xp, yp, direction
+    ax.clear()
+
+    if frame > 0:
+        xp, yp, direction = deplacer_aleatoirement(xp, yp, direction)
+
+    trace_x.append(xp * 100)
+    trace_y.append(yp * 100)
+
+    mailles = generer_maillage_amr()
+
+    for xmin, xmax, ymin, ymax, niv in mailles:
+        xc = 0.5 * (xmin + xmax)
+        yc = 0.5 * (ymin + ymax)
+        val_phi = mesurer_potentiel(xc, yc)
+
+        carre = plt.Rectangle((xmin * 100, ymin * 100),
+                              (xmax - xmin) * 100, (ymax - ymin) * 100,
+                              facecolor=cmap(norm(val_phi)),
+                              edgecolor="white", linewidth=0.35)
+        ax.add_patch(carre)
+
+    ax.plot(trace_x, trace_y, color="lightgray", linestyle=":", linewidth=1.2,
+            label="Trajectoire aléatoire")
+    proton = plt.Circle((xp * 100, yp * 100), R0 * 100,
+                        fill=False, edgecolor="cyan", linestyle="--", linewidth=1.5,
+                        label="Proton (R0 = 1 fm)")
+    ax.add_patch(proton)
+
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.set_aspect("equal")
+    ax.set_xlabel("Position x [fm]")
+    ax.set_ylabel("Position y [fm]")
+    ax.set_title(f"Recherche aveugle AMR — Étape {frame + 1}/{nb_images} ({len(mailles)} mailles)")
+    ax.legend(loc="upper right")
+
+print("Simulation aléatoire en cours...")
+anim = FuncAnimation(fig, mettre_a_jour, frames=nb_images, interval=90, repeat=False)
+anim.save("animations/04_proton_aleatoire.gif", writer="pillow", fps=10)
+plt.close(fig)
+print("Animation enregistrée avec succès dans : animations/04_proton_aleatoire.gif")
+
+================================================================================
+FICHIER : src\05_benchmark_validation.py
+================================================================================
+
+import math
+import random
+import matplotlib.pyplot as plt
+
+# paramètres de la boîte (100 fm) et du proton (1 fm)
+L_phys = 1e-13
+R0_phys = 1e-15
+R0 = R0_phys / L_phys
+N_base = 8
+
+def potentiel_reg(x, y, xp, yp):
+    dx = x - xp
+    dy = y - yp
+    r = math.sqrt(dx * dx + dy * dy)
+
+    if r > R0:
+        return 1.0 / r
+    else:
+        return (3.0 - (r / R0) ** 2) / (2.0 * R0)
+
+def valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd):
+    return (
+        (1.0 - xi) * (1.0 - eta) * p_bg
+        + xi * (1.0 - eta) * p_bd
+        + (1.0 - xi) * eta * p_hg
+        + xi * eta * p_hd
+    )
+
+def calculer_erreur_maille(xmin, xmax, ymin, ymax, xp, yp):
+    p_bg = potentiel_reg(xmin, ymin, xp, yp)
+    p_bd = potentiel_reg(xmax, ymin, xp, yp)
+    p_hg = potentiel_reg(xmin, ymax, xp, yp)
+    p_hd = potentiel_reg(xmax, ymax, xp, yp)
+
+    # 9 points de test : centre, 4 quarts et milieux des 4 côtés
+    points_test = [
+        (0.50, 0.50),
+        (0.25, 0.25),
+        (0.75, 0.25),
+        (0.25, 0.75),
+        (0.75, 0.75),
+        (0.50, 0.00),
+        (0.50, 1.00),
+        (0.00, 0.50),
+        (1.00, 0.50)
+    ]
+
+    erreur_max = 0.0
+    for xi, eta in points_test:
+        x_point = xmin + xi * (xmax - xmin)
+        y_point = ymin + eta * (ymax - ymin)
+        phi_plat = valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd)
+        phi_vrai = potentiel_reg(x_point, y_point, xp, yp)
+        erreur = abs(phi_vrai - phi_plat)
+        if erreur > erreur_max:
+            erreur_max = erreur
+
+    return erreur_max
+
+def subdiviser(xmin, xmax, ymin, ymax, niveau, xp, yp, seuil_eps, niveau_max, mailles_finales):
+    erreur = calculer_erreur_maille(xmin, xmax, ymin, ymax, xp, yp)
+
+    if erreur > seuil_eps and niveau < niveau_max:
+        xmid = 0.5 * (xmin + xmax)
+        ymid = 0.5 * (ymin + ymax)
+        subdiviser(xmin, xmid, ymin, ymid, niveau + 1, xp, yp, seuil_eps, niveau_max, mailles_finales)
+        subdiviser(xmid, xmax, ymin, ymid, niveau + 1, xp, yp, seuil_eps, niveau_max, mailles_finales)
+        subdiviser(xmin, xmid, ymid, ymax, niveau + 1, xp, yp, seuil_eps, niveau_max, mailles_finales)
+        subdiviser(xmid, xmax, ymid, ymax, niveau + 1, xp, yp, seuil_eps, niveau_max, mailles_finales)
+    else:
+        mailles_finales.append((xmin, xmax, ymin, ymax, niveau))
+
+def generer_maillage_amr(xp, yp, seuil_eps=0.25, niveau_max=7):
+    mailles_finales = []
+    largeur_base = 1.0 / N_base
+
+    for i in range(N_base):
+        for j in range(N_base):
+            xmin = i * largeur_base
+            xmax = (i + 1) * largeur_base
+            ymin = j * largeur_base
+            ymax = (j + 1) * largeur_base
+            subdiviser(xmin, xmax, ymin, ymax, 0, xp, yp, seuil_eps, niveau_max, mailles_finales)
+
+    return mailles_finales
+
+# retrouve la maille contenant (x, y) et calcule la valeur sur sa dalle plate
+def evaluer_sur_maillage_amr(x, y, mailles, xp, yp):
+    for xmin, xmax, ymin, ymax, niv in mailles:
+        if xmin <= x <= xmax and ymin <= y <= ymax:
+            xi = (x - xmin) / (xmax - xmin)
+            eta = (y - ymin) / (ymax - ymin)
+            p_bg = potentiel_reg(xmin, ymin, xp, yp)
+            p_bd = potentiel_reg(xmax, ymin, xp, yp)
+            p_hg = potentiel_reg(xmin, ymax, xp, yp)
+            p_hd = potentiel_reg(xmax, ymax, xp, yp)
+            return valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd)
+    return 0.0
+
+# test 1 : vérification de l'erreur sur une coupe horizontale 1D
+xp, yp = 0.5, 0.5
+seuil_ref = 0.25
+mailles_ref = generer_maillage_amr(xp, yp, seuil_eps=seuil_ref, niveau_max=7)
+
+x_coupe_fm = []
+phi_exact_coupe = []
+phi_amr_coupe = []
+erreur_coupe = []
+
+for i in range(400):
+    x_val = i / 399.0
+    vrai = potentiel_reg(x_val, yp, xp, yp)
+    approx = evaluer_sur_maillage_amr(x_val, yp, mailles_ref, xp, yp)
+
+    x_coupe_fm.append(x_val * 100.0)
+    phi_exact_coupe.append(vrai)
+    phi_amr_coupe.append(approx)
+    erreur_coupe.append(abs(vrai - approx))
+
+fig1, (ax1, ax2) = plt.subplots(2, 1, figsize=(8, 6.5), sharex=True)
+
+ax1.plot(x_coupe_fm, phi_exact_coupe, color="black", linewidth=2, label="Potentiel exact régularisé")
+ax1.plot(x_coupe_fm, phi_amr_coupe, color="crimson", linestyle="--", linewidth=1.8, label="Approximation sur maillage AMR")
+ax1.set_ylabel(r"Potentiel $\tilde{\varphi}$")
+ax1.set_title("Validation 1D : Exactitude de l'approximation sur le maillage AMR (9 points)")
+ax1.legend()
+ax1.grid(True, alpha=0.3)
+
+ax2.plot(x_coupe_fm, erreur_coupe, color="royalblue", linewidth=1.5, label="Erreur réelle |Exact - AMR|")
+ax2.axhline(seuil_ref, color="darkorange", linestyle="--", linewidth=1.5, label=f"Seuil toléré (eps = {seuil_ref})")
+ax2.set_xlabel("Position x [fm]")
+ax2.set_ylabel("Erreur absolue")
+ax2.set_title("Contrôle strict de l'erreur : l'écart reste sous le seuil partout")
+ax2.legend()
+ax2.grid(True, alpha=0.3)
+
+plt.tight_layout()
+plt.savefig("figures/05_validation_coupe1d.png", dpi=200, bbox_inches="tight")
+plt.close(fig1)
+print("Figure 1 mise à jour : figures/05_validation_coupe1d.png")
+
+# test 2 : comparaison AMR vs grille uniforme sur 600 points de contrôle
+print("Calcul du benchmark AMR vs Grille Uniforme en cours...")
+
+random.seed(42)
+points_controle = []
+
+# 300 points répartis dans toute la boîte + 300 points zoomés autour du proton
+for _ in range(300):
+    points_controle.append((random.uniform(0.0, 1.0), random.uniform(0.0, 1.0)))
+for _ in range(300):
+    points_controle.append((random.uniform(0.46, 0.54), random.uniform(0.46, 0.54)))
+
+liste_seuils = [2.0, 1.0, 0.5, 0.25, 0.1, 0.05]
+amr_nb_mailles = []
+amr_erreur_max = []
+
+for eps in liste_seuils:
+    m_test = generer_maillage_amr(xp, yp, seuil_eps=eps, niveau_max=8)
+    err_pire = 0.0
+    for x_pt, y_pt in points_controle:
+        vrai = potentiel_reg(x_pt, y_pt, xp, yp)
+        approx = evaluer_sur_maillage_amr(x_pt, y_pt, m_test, xp, yp)
+        err = abs(vrai - approx)
+        if err > err_pire:
+            err_pire = err
+
+    amr_nb_mailles.append(len(m_test))
+    amr_erreur_max.append(err_pire)
+
+tailles_unif = [16, 32, 64, 128, 256, 512]
+unif_nb_mailles = []
+unif_erreur_max = []
+
+for N in tailles_unif:
+    h = 1.0 / N
+    err_pire = 0.0
+    for x_pt, y_pt in points_controle:
+        i = min(int(x_pt * N), N - 1)
+        j = min(int(y_pt * N), N - 1)
+        xmin, xmax = i * h, (i + 1) * h
+        ymin, ymax = j * h, (j + 1) * h
+
+        xi = (x_pt - xmin) / h
+        eta = (y_pt - ymin) / h
+        p_bg = potentiel_reg(xmin, ymin, xp, yp)
+        p_bd = potentiel_reg(xmax, ymin, xp, yp)
+        p_hg = potentiel_reg(xmin, ymax, xp, yp)
+        p_hd = potentiel_reg(xmax, ymax, xp, yp)
+
+        approx = valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd)
+        vrai = potentiel_reg(x_pt, y_pt, xp, yp)
+        err = abs(vrai - approx)
+        if err > err_pire:
+            err_pire = err
+
+    unif_nb_mailles.append(N * N)
+    unif_erreur_max.append(err_pire)
+
+fig2, ax = plt.subplots(figsize=(7.5, 5.5))
+
+ax.loglog(unif_nb_mailles, unif_erreur_max, marker="s", color="slategray",
+          linewidth=2, label="Grille Uniforme classique (N × N)")
+ax.loglog(amr_nb_mailles, amr_erreur_max, marker="o", color="crimson",
+          linewidth=2.2, label="Maillage Adaptatif AMR (Quadtree 9 pts)")
+
+idx_choisi = liste_seuils.index(0.25)
+ax.scatter([amr_nb_mailles[idx_choisi]], [amr_erreur_max[idx_choisi]],
+           color="gold", edgecolor="black", s=120, zorder=5,
+           label="Réglage retenu (eps = 0.25)")
+
+ax.set_xlabel("Nombre total de mailles (échelle log)")
+ax.set_ylabel("Erreur maximale mesurée (échelle log)")
+ax.set_title("Benchmark : Gain de précision et d'économie du maillage AMR")
+ax.legend()
+ax.grid(True, which="both", alpha=0.3)
+
+plt.tight_layout()
+plt.savefig("figures/05_benchmark_convergence.png", dpi=200, bbox_inches="tight")
+plt.close(fig2)
+print("Figure 2 mise à jour : figures/05_benchmark_convergence.png")
+
+================================================================================
+FICHIER : src\06_deux_protons.py
+================================================================================
+
+import math
+import random
+import matplotlib.pyplot as plt
+from matplotlib.animation import FuncAnimation
+
+random.seed(42)
+
+# paramètres de la boîte (100 fm) et d'un proton (1 fm)
+L_phys = 1e-13
+R0_phys = 1e-15
+R0 = R0_phys / L_phys
+
+# réglages du maillage adaptatif
+N_base = 8
+niveau_max = 7
+seuil_eps = 0.25
+
+# positions et directions de départ des deux protons (cachées au maillage)
+xp1 = random.uniform(0.20, 0.45)
+yp1 = random.uniform(0.20, 0.80)
+dir1 = random.uniform(0.0, 2.0 * math.pi)
+
+xp2 = random.uniform(0.55, 0.80)
+yp2 = random.uniform(0.20, 0.80)
+dir2 = random.uniform(0.0, 2.0 * math.pi)
+
+# déplace une particule au hasard avec rebond sur les bords
+def avancer_particule(xp, yp, direction):
+    direction = direction + random.uniform(-0.8, 0.8)
+    pas = 0.032
+
+    nx = xp + pas * math.cos(direction)
+    ny = yp + pas * math.sin(direction)
+
+    if nx < 0.06:
+        direction = math.pi - direction
+        nx = 0.06
+    elif nx > 0.94:
+        direction = math.pi - direction
+        nx = 0.94
+
+    if ny < 0.06:
+        direction = -direction
+        ny = 0.06
+    elif ny > 0.94:
+        direction = -direction
+        ny = 0.94
+
+    return nx, ny, direction
+
+# potentiel régularisé créé par un seul proton
+def potentiel_unitaire(x, y, xp, yp):
+    dx = x - xp
+    dy = y - yp
+    r = math.sqrt(dx * dx + dy * dy)
+
+    if r > R0:
+        return 1.0 / r
+    else:
+        return (3.0 - (r / R0) ** 2) / (2.0 * R0)
+
+# capteur aveugle : somme des potentiels des deux protons
+def mesurer_potentiel(x, y):
+    phi1 = potentiel_unitaire(x, y, xp1, yp1)
+    phi2 = potentiel_unitaire(x, y, xp2, yp2)
+    return phi1 + phi2
+
+def valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd):
+    return (
+        (1.0 - xi) * (1.0 - eta) * p_bg
+        + xi * (1.0 - eta) * p_bd
+        + (1.0 - xi) * eta * p_hg
+        + xi * eta * p_hd
+    )
+
+def calculer_erreur_maille(xmin, xmax, ymin, ymax):
+    p_bg = mesurer_potentiel(xmin, ymin)
+    p_bd = mesurer_potentiel(xmax, ymin)
+    p_hg = mesurer_potentiel(xmin, ymax)
+    p_hd = mesurer_potentiel(xmax, ymax)
+
+    points_test = [
+        (0.50, 0.50),
+        (0.25, 0.25),
+        (0.75, 0.25),
+        (0.25, 0.75),
+        (0.75, 0.75),
+        (0.50, 0.00),
+        (0.50, 1.00),
+        (0.00, 0.50),
+        (1.00, 0.50)
+    ]
+
+    erreur_max = 0.0
+    for xi, eta in points_test:
+        x_point = xmin + xi * (xmax - xmin)
+        y_point = ymin + eta * (ymax - ymin)
+
+        phi_plat = valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd)
+        phi_vrai = mesurer_potentiel(x_point, y_point)
+        erreur = abs(phi_vrai - phi_plat)
+
+        if erreur > erreur_max:
+            erreur_max = erreur
+
+    return erreur_max
+
+def subdiviser(xmin, xmax, ymin, ymax, niveau, mailles_finales):
+    erreur = calculer_erreur_maille(xmin, xmax, ymin, ymax)
+
+    if erreur > seuil_eps and niveau < niveau_max:
+        xmid = 0.5 * (xmin + xmax)
+        ymid = 0.5 * (ymin + ymax)
+        subdiviser(xmin, xmid, ymin, ymid, niveau + 1, mailles_finales)
+        subdiviser(xmid, xmax, ymin, ymid, niveau + 1, mailles_finales)
+        subdiviser(xmin, xmid, ymid, ymax, niveau + 1, mailles_finales)
+        subdiviser(xmid, xmax, ymid, ymax, niveau + 1, mailles_finales)
+    else:
+        mailles_finales.append((xmin, xmax, ymin, ymax, niveau))
+
+def generer_maillage_amr():
+    mailles_finales = []
+    largeur_base = 1.0 / N_base
+
+    for i in range(N_base):
+        for j in range(N_base):
+            xmin = i * largeur_base
+            xmax = (i + 1) * largeur_base
+            ymin = j * largeur_base
+            ymax = (j + 1) * largeur_base
+            subdiviser(xmin, xmax, ymin, ymax, 0, mailles_finales)
+
+    return mailles_finales
+
+# animation du suivi simultané des deux protons
+nb_images = 40
+trace_x1, trace_y1 = [], []
+trace_x2, trace_y2 = [], []
+
+cmap = plt.get_cmap("inferno")
+norm = plt.Normalize(vmin=0.0, vmax=160.0)
+
+fig, ax = plt.subplots(figsize=(6.5, 6.5))
+sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+sm.set_array([])
+fig.colorbar(sm, ax=ax, label=r"Potentiel total adimensionné $\tilde{\varphi}_1 + \tilde{\varphi}_2$")
+
+def mettre_a_jour(frame):
+    global xp1, yp1, dir1, xp2, yp2, dir2
+    ax.clear()
+
+    if frame > 0:
+        xp1, yp1, dir1 = avancer_particule(xp1, yp1, dir1)
+        xp2, yp2, dir2 = avancer_particule(xp2, yp2, dir2)
+
+    trace_x1.append(xp1 * 100)
+    trace_y1.append(yp1 * 100)
+    trace_x2.append(xp2 * 100)
+    trace_y2.append(yp2 * 100)
+
+    mailles = generer_maillage_amr()
+
+    for xmin, xmax, ymin, ymax, niv in mailles:
+        xc = 0.5 * (xmin + xmax)
+        yc = 0.5 * (ymin + ymax)
+        val_phi = mesurer_potentiel(xc, yc)
+
+        carre = plt.Rectangle((xmin * 100, ymin * 100),
+                              (xmax - xmin) * 100, (ymax - ymin) * 100,
+                              facecolor=cmap(norm(val_phi)),
+                              edgecolor="white", linewidth=0.35)
+        ax.add_patch(carre)
+
+    ax.plot(trace_x1, trace_y1, color="lightgray", linestyle=":", linewidth=1.1, label="Trajectoire Proton 1")
+    ax.plot(trace_x2, trace_y2, color="skyblue", linestyle=":", linewidth=1.1, label="Trajectoire Proton 2")
+
+    p1 = plt.Circle((xp1 * 100, yp1 * 100), R0 * 100,
+                    fill=False, edgecolor="cyan", linestyle="--", linewidth=1.5, label="Protons (R0 = 1 fm)")
+    p2 = plt.Circle((xp2 * 100, yp2 * 100), R0 * 100,
+                    fill=False, edgecolor="cyan", linestyle="--", linewidth=1.5)
+    ax.add_patch(p1)
+    ax.add_patch(p2)
+
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.set_aspect("equal")
+    ax.set_xlabel("Position x [fm]")
+    ax.set_ylabel("Position y [fm]")
+    ax.set_title(f"AMR Multi-Protons — Étape {frame + 1}/{nb_images} ({len(mailles)} mailles)")
+    ax.legend(loc="upper right", fontsize=8)
+
+print("Simulation à 2 protons en cours (patiente ~15 secondes)...")
+anim = FuncAnimation(fig, mettre_a_jour, frames=nb_images, interval=90, repeat=False)
+anim.save("animations/06_deux_protons.gif", writer="pillow", fps=10)
+plt.close(fig)
+print("Animation enregistrée avec succès dans : animations/06_deux_protons.gif")
+
+================================================================================
+FICHIER : src\07_octree_3d_bonus.py
+================================================================================
+
+import math
+import time
+import matplotlib.pyplot as plt
+
+# paramètres du cube 3D (100 fm) et du proton (1 fm)
+L_phys = 1e-13
+R0_phys = 1e-15
+R0 = R0_phys / L_phys
+
+x_proton, y_proton, z_proton = 0.42, 0.58, 0.50
+
+# réglages du découpage 3D (octree)
+N_base = 8
+niveau_max = 7
+seuil_eps = 0.25
+
+# potentiel régularisé en 3D
+def potentiel_reg_3d(x, y, z, xp, yp, zp):
+    dx = x - xp
+    dy = y - yp
+    dz = z - zp
+    r = math.sqrt(dx * dx + dy * dy + dz * dz)
+
+    if r > R0:
+        return 1.0 / r
+    else:
+        return (3.0 - (r / R0) ** 2) / (2.0 * R0)
+
+# interpolation trilinéaire entre les 8 sommets d'un cube
+def valeur_sur_bloc_3d(xi, eta, zeta, c000, c100, c010, c110, c001, c101, c011, c111):
+    return (
+        (1.0 - xi) * (1.0 - eta) * (1.0 - zeta) * c000
+        + xi * (1.0 - eta) * (1.0 - zeta) * c100
+        + (1.0 - xi) * eta * (1.0 - zeta) * c010
+        + xi * eta * (1.0 - zeta) * c110
+        + (1.0 - xi) * (1.0 - eta) * zeta * c001
+        + xi * (1.0 - eta) * zeta * c101
+        + (1.0 - xi) * eta * zeta * c011
+        + xi * eta * zeta * c111
+    )
+
+# erreur maximale mesurée sur 15 points internes et sur les faces du cube
+def calculer_erreur_cube(xmin, xmax, ymin, ymax, zmin, zmax, xp, yp, zp):
+    c000 = potentiel_reg_3d(xmin, ymin, zmin, xp, yp, zp)
+    c100 = potentiel_reg_3d(xmax, ymin, zmin, xp, yp, zp)
+    c010 = potentiel_reg_3d(xmin, ymax, zmin, xp, yp, zp)
+    c110 = potentiel_reg_3d(xmax, ymax, zmin, xp, yp, zp)
+    c001 = potentiel_reg_3d(xmin, ymin, zmax, xp, yp, zp)
+    c101 = potentiel_reg_3d(xmax, ymin, zmax, xp, yp, zp)
+    c011 = potentiel_reg_3d(xmin, ymax, zmax, xp, yp, zp)
+    c111 = potentiel_reg_3d(xmax, ymax, zmax, xp, yp, zp)
+
+    points_test = [
+        (0.50, 0.50, 0.50),
+        (0.25, 0.25, 0.25), (0.75, 0.25, 0.25),
+        (0.25, 0.75, 0.25), (0.75, 0.75, 0.25),
+        (0.25, 0.25, 0.75), (0.75, 0.25, 0.75),
+        (0.25, 0.75, 0.75), (0.75, 0.75, 0.75),
+        (0.50, 0.50, 0.00), (0.50, 0.50, 1.00),
+        (0.50, 0.00, 0.50), (0.50, 1.00, 0.50),
+        (0.00, 0.50, 0.50), (1.00, 0.50, 0.50)
+    ]
+
+    erreur_max = 0.0
+    for xi, eta, zeta in points_test:
+        x_pt = xmin + xi * (xmax - xmin)
+        y_pt = ymin + eta * (ymax - ymin)
+        z_pt = zmin + zeta * (zmax - zmin)
+
+        phi_interp = valeur_sur_bloc_3d(
+            xi, eta, zeta, c000, c100, c010, c110, c001, c101, c011, c111
+        )
+        phi_vrai = potentiel_reg_3d(x_pt, y_pt, z_pt, xp, yp, zp)
+        erreur = abs(phi_vrai - phi_interp)
+
+        if erreur > erreur_max:
+            erreur_max = erreur
+
+    return erreur_max
+
+# découpe un cube en 8 sous-cubes si l'erreur dépasse le seuil
+def subdiviser_3d(xmin, xmax, ymin, ymax, zmin, zmax, niveau, xp, yp, zp, cubes_finaux):
+    erreur = calculer_erreur_cube(xmin, xmax, ymin, ymax, zmin, zmax, xp, yp, zp)
+
+    if erreur > seuil_eps and niveau < niveau_max:
+        xmid = 0.5 * (xmin + xmax)
+        ymid = 0.5 * (ymin + ymax)
+        zmid = 0.5 * (zmin + zmax)
+
+        # 4 sous-cubes du bas
+        subdiviser_3d(xmin, xmid, ymin, ymid, zmin, zmid, niveau + 1, xp, yp, zp, cubes_finaux)
+        subdiviser_3d(xmid, xmax, ymin, ymid, zmin, zmid, niveau + 1, xp, yp, zp, cubes_finaux)
+        subdiviser_3d(xmin, xmid, ymid, ymax, zmin, zmid, niveau + 1, xp, yp, zp, cubes_finaux)
+        subdiviser_3d(xmid, xmax, ymid, ymax, zmin, zmid, niveau + 1, xp, yp, zp, cubes_finaux)
+
+        # 4 sous-cubes du haut
+        subdiviser_3d(xmin, xmid, ymin, ymid, zmid, zmax, niveau + 1, xp, yp, zp, cubes_finaux)
+        subdiviser_3d(xmid, xmax, ymin, ymid, zmid, zmax, niveau + 1, xp, yp, zp, cubes_finaux)
+        subdiviser_3d(xmin, xmid, ymid, ymax, zmid, zmax, niveau + 1, xp, yp, zp, cubes_finaux)
+        subdiviser_3d(xmid, xmax, ymid, ymax, zmid, zmax, niveau + 1, xp, yp, zp, cubes_finaux)
+    else:
+        cubes_finaux.append((xmin, xmax, ymin, ymax, zmin, zmax, niveau))
+
+def generer_octree_3d(xp, yp, zp):
+    cubes_finaux = []
+    largeur_base = 1.0 / N_base
+
+    for i in range(N_base):
+        for j in range(N_base):
+            for k in range(N_base):
+                xmin, xmax = i * largeur_base, (i + 1) * largeur_base
+                ymin, ymax = j * largeur_base, (j + 1) * largeur_base
+                zmin, zmax = k * largeur_base, (k + 1) * largeur_base
+                subdiviser_3d(xmin, xmax, ymin, ymax, zmin, zmax, 0, xp, yp, zp, cubes_finaux)
+
+    return cubes_finaux
+
+# calcul et bilan 3D
+print("Construction de l'Octree 3D en cours...")
+t_debut = time.perf_counter()
+cubes_3d = generer_octree_3d(x_proton, y_proton, z_proton)
+temps_s = time.perf_counter() - t_debut
+
+nb_unif_1D = N_base * (2 ** niveau_max)
+nb_unif_3D = nb_unif_1D ** 3
+nb_octree = len(cubes_3d)
+
+print("--- BILAN DU MAILLAGE ADAPTATIF 3D (OCTREE) ---")
+print("Nombre de cubes Octree 3D     :", nb_octree)
+print("Grille uniforme 3D équivalente:", nb_unif_3D, "cubes (1024 x 1024 x 1024)")
+print("Gain en nombre de mailles 3D  :", round(nb_unif_3D / nb_octree, 1), "fois moins de cubes !")
+print("Temps de calcul 3D            :", round(temps_s, 2), "s")
+
+# sélection des cubes traversés par le plan horizontal z = z_proton
+coupe_2d = []
+for cube in cubes_3d:
+    if cube[4] <= z_proton < cube[5]:
+        coupe_2d.append(cube)
+
+cmap = plt.get_cmap("inferno")
+norm = plt.Normalize(vmin=0.0, vmax=150.0)
+
+fig, axes = plt.subplots(1, 2, figsize=(13, 5.5))
+
+for idx, ax in enumerate(axes):
+    for xmin, xmax, ymin, ymax, zmin, zmax, niv in coupe_2d:
+        xc = 0.5 * (xmin + xmax)
+        yc = 0.5 * (ymin + ymax)
+        val_phi = potentiel_reg_3d(xc, yc, z_proton, x_proton, y_proton, z_proton)
+
+        carre = plt.Rectangle((xmin * 100, ymin * 100),
+                              (xmax - xmin) * 100, (ymax - ymin) * 100,
+                              facecolor=cmap(norm(val_phi)),
+                              edgecolor="white", linewidth=0.35)
+        ax.add_patch(carre)
+
+    sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+    sm.set_array([])
+    fig.colorbar(sm, ax=ax, label=r"Potentiel 3D dans le plan $z = 50\,$fm")
+
+    cercle_proton = plt.Circle((x_proton * 100, y_proton * 100), R0 * 100,
+                               fill=False, edgecolor="cyan", linestyle="--", linewidth=1.5,
+                               label="Section du proton (R0 = 1 fm)")
+    ax.add_patch(cercle_proton)
+
+    ax.set_aspect("equal")
+    ax.set_xlabel("Position x [fm]")
+    ax.set_ylabel("Position y [fm]")
+    ax.legend(loc="upper right")
+
+    if idx == 0:
+        ax.set_title("Coupe 2D de l'Octree 3D (boîte 100 × 100 fm)")
+        ax.set_xlim(0, 100)
+        ax.set_ylim(0, 100)
+    else:
+        ax.set_title("Zoom sur la coupe 3D (fenêtre 12 × 12 fm)")
+        ax.set_xlim(x_proton * 100 - 6, x_proton * 100 + 6)
+        ax.set_ylim(y_proton * 100 - 6, y_proton * 100 + 6)
+
+plt.tight_layout()
+plt.savefig("figures/07_octree_3d_coupe.png", dpi=200, bbox_inches="tight")
+plt.close(fig)
+print("Figure enregistrée : figures/07_octree_3d_coupe.png")
+
+================================================================================
+FICHIER : src\08_visualisations_3d.py
+================================================================================
+
+import math
+import numpy as np
+import matplotlib.pyplot as plt
+from mpl_toolkits.mplot3d.art3d import Line3DCollection
+
+# paramètres de la boîte (100 fm) et du proton (1 fm)
+L_phys = 1e-13
+R0_phys = 1e-15
+R0 = R0_phys / L_phys
+N_base = 8
+niveau_max = 7
+seuil_eps = 0.25
+
+def potentiel_reg_2d(x, y, xp, yp):
+    dx = x - xp
+    dy = y - yp
+    r = math.sqrt(dx * dx + dy * dy)
+    if r > R0:
+        return 1.0 / r
+    else:
+        return (3.0 - (r / R0) ** 2) / (2.0 * R0)
+
+def potentiel_reg_3d(x, y, z, xp, yp, zp):
+    dx = x - xp
+    dy = y - yp
+    dz = z - zp
+    r = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if r > R0:
+        return 1.0 / r
+    else:
+        return (3.0 - (r / R0) ** 2) / (2.0 * R0)
+
+# outils pour le quadtree 2D
+def valeur_dalle_2d(xi, eta, p_bg, p_bd, p_hg, p_hd):
+    return (
+        (1.0 - xi) * (1.0 - eta) * p_bg
+        + xi * (1.0 - eta) * p_bd
+        + (1.0 - xi) * eta * p_hg
+        + xi * eta * p_hd
+    )
+
+def subdiviser_2d(xmin, xmax, ymin, ymax, niveau, xp, yp, mailles):
+    p_bg = potentiel_reg_2d(xmin, ymin, xp, yp)
+    p_bd = potentiel_reg_2d(xmax, ymin, xp, yp)
+    p_hg = potentiel_reg_2d(xmin, ymax, xp, yp)
+    p_hd = potentiel_reg_2d(xmax, ymax, xp, yp)
+
+    points_test = [
+        (0.50, 0.50), (0.25, 0.25), (0.75, 0.25),
+        (0.25, 0.75), (0.75, 0.75), (0.50, 0.00),
+        (0.50, 1.00), (0.00, 0.50), (1.00, 0.50)
+    ]
+    err_max = 0.0
+    for xi, eta in points_test:
+        x_pt = xmin + xi * (xmax - xmin)
+        y_pt = ymin + eta * (ymax - ymin)
+        err = abs(potentiel_reg_2d(x_pt, y_pt, xp, yp) - valeur_dalle_2d(xi, eta, p_bg, p_bd, p_hg, p_hd))
+        if err > err_max:
+            err_max = err
+
+    if err_max > seuil_eps and niveau < niveau_max:
+        xmid = 0.5 * (xmin + xmax)
+        ymid = 0.5 * (ymin + ymax)
+        subdiviser_2d(xmin, xmid, ymin, ymid, niveau + 1, xp, yp, mailles)
+        subdiviser_2d(xmid, xmax, ymin, ymid, niveau + 1, xp, yp, mailles)
+        subdiviser_2d(xmin, xmid, ymid, ymax, niveau + 1, xp, yp, mailles)
+        subdiviser_2d(xmid, xmax, ymid, ymax, niveau + 1, xp, yp, mailles)
+    else:
+        mailles.append((xmin, xmax, ymin, ymax, niveau))
+
+# outils pour l'octree 3D
+def valeur_bloc_3d(xi, eta, zeta, c000, c100, c010, c110, c001, c101, c011, c111):
+    return (
+        (1.0 - xi) * (1.0 - eta) * (1.0 - zeta) * c000
+        + xi * (1.0 - eta) * (1.0 - zeta) * c100
+        + (1.0 - xi) * eta * (1.0 - zeta) * c010
+        + xi * eta * (1.0 - zeta) * c110
+        + (1.0 - xi) * (1.0 - eta) * zeta * c001
+        + xi * (1.0 - eta) * zeta * c101
+        + (1.0 - xi) * eta * zeta * c011
+        + xi * eta * zeta * c111
+    )
+
+def subdiviser_3d(xmin, xmax, ymin, ymax, zmin, zmax, niveau, xp, yp, zp, cubes):
+    c000 = potentiel_reg_3d(xmin, ymin, zmin, xp, yp, zp)
+    c100 = potentiel_reg_3d(xmax, ymin, zmin, xp, yp, zp)
+    c010 = potentiel_reg_3d(xmin, ymax, zmin, xp, yp, zp)
+    c110 = potentiel_reg_3d(xmax, ymax, zmin, xp, yp, zp)
+    c001 = potentiel_reg_3d(xmin, ymin, zmax, xp, yp, zp)
+    c101 = potentiel_reg_3d(xmax, ymin, zmax, xp, yp, zp)
+    c011 = potentiel_reg_3d(xmin, ymax, zmax, xp, yp, zp)
+    c111 = potentiel_reg_3d(xmax, ymax, zmax, xp, yp, zp)
+
+    points_test = [
+        (0.50, 0.50, 0.50),
+        (0.25, 0.25, 0.25), (0.75, 0.25, 0.25),
+        (0.25, 0.75, 0.25), (0.75, 0.75, 0.25),
+        (0.25, 0.25, 0.75), (0.75, 0.25, 0.75),
+        (0.25, 0.75, 0.75), (0.75, 0.75, 0.75)
+    ]
+    err_max = 0.0
+    for xi, eta, zeta in points_test:
+        x_pt = xmin + xi * (xmax - xmin)
+        y_pt = ymin + eta * (ymax - ymin)
+        z_pt = zmin + zeta * (zmax - zmin)
+        interp = valeur_bloc_3d(xi, eta, zeta, c000, c100, c010, c110, c001, c101, c011, c111)
+        err = abs(potentiel_reg_3d(x_pt, y_pt, z_pt, xp, yp, zp) - interp)
+        if err > err_max:
+            err_max = err
+
+    if err_max > seuil_eps and niveau < niveau_max:
+        xmid = 0.5 * (xmin + xmax)
+        ymid = 0.5 * (ymin + ymax)
+        zmid = 0.5 * (zmin + zmax)
+
+        subdiviser_3d(xmin, xmid, ymin, ymid, zmin, zmid, niveau + 1, xp, yp, zp, cubes)
+        subdiviser_3d(xmid, xmax, ymin, ymid, zmin, zmid, niveau + 1, xp, yp, zp, cubes)
+        subdiviser_3d(xmin, xmid, ymid, ymax, zmin, zmid, niveau + 1, xp, yp, zp, cubes)
+        subdiviser_3d(xmid, xmax, ymid, ymax, zmin, zmid, niveau + 1, xp, yp, zp, cubes)
+
+        subdiviser_3d(xmin, xmid, ymin, ymid, zmid, zmax, niveau + 1, xp, yp, zp, cubes)
+        subdiviser_3d(xmid, xmax, ymin, ymid, zmid, zmax, niveau + 1, xp, yp, zp, cubes)
+        subdiviser_3d(xmin, xmid, ymid, ymax, zmid, zmax, niveau + 1, xp, yp, zp, cubes)
+        subdiviser_3d(xmid, xmax, ymid, ymax, zmid, zmax, niveau + 1, xp, yp, zp, cubes)
+    else:
+        cubes.append((xmin, xmax, ymin, ymax, zmin, zmax, niveau))
+
+# figure 1 : nappe 3D du potentiel et maillage projeté au sol
+print("Génération de la nappe 3D du potentiel...")
+xp_2d, yp_2d = 0.5, 0.5
+mailles_2d = []
+h0 = 1.0 / N_base
+
+for i in range(N_base):
+    for j in range(N_base):
+        subdiviser_2d(i * h0, (i + 1) * h0, j * h0, (j + 1) * h0, 0, xp_2d, yp_2d, mailles_2d)
+
+grille = np.linspace(0.0, 1.0, 161)
+X, Y = np.meshgrid(grille, grille)
+Z = np.zeros_like(X)
+for i in range(161):
+    for j in range(161):
+        Z[i, j] = potentiel_reg_2d(X[i, j], Y[i, j], xp_2d, yp_2d)
+
+fig1 = plt.figure(figsize=(10, 7.5))
+ax1 = fig1.add_subplot(1, 1, 1, projection="3d")
+
+surf = ax1.plot_surface(X * 100, Y * 100, Z, cmap="inferno",
+                        rstride=2, cstride=2, alpha=0.88, antialiased=True)
+
+segments_sol = []
+for xmin, xmax, ymin, ymax, niv in mailles_2d:
+    x0, x1, y0, y1 = xmin * 100, xmax * 100, ymin * 100, ymax * 100
+    segments_sol.extend([
+        [(x0, y0, 0), (x1, y0, 0)],
+        [(x1, y0, 0), (x1, y1, 0)],
+        [(x1, y1, 0), (x0, y1, 0)],
+        [(x0, y1, 0), (x0, y0, 0)]
+    ])
+
+collection_sol = Line3DCollection(segments_sol, colors="royalblue", linewidths=0.45, alpha=0.7)
+ax1.add_collection3d(collection_sol)
+
+fig1.colorbar(surf, ax=ax1, shrink=0.6, pad=0.1, label=r"Potentiel adimensionné $\tilde{\varphi}$")
+ax1.set_xlim(0, 100)
+ax1.set_ylim(0, 100)
+ax1.set_zlim(0, 155)
+ax1.set_xlabel("Position x [fm]")
+ax1.set_ylabel("Position y [fm]")
+ax1.set_zlabel(r"Hauteur du potentiel $\tilde{\varphi}$")
+ax1.set_title("Relief 3D du potentiel régularisé et maillage Quadtree projeté au sol")
+ax1.view_init(elev=28, azim=-55)
+
+plt.tight_layout()
+plt.savefig("figures/08a_relief_potentiel_3d.png", dpi=200, bbox_inches="tight")
+plt.close(fig1)
+print("Figure enregistrée : figures/08a_relief_potentiel_3d.png")
+
+# figure 2 : vue 3D écorchée de l'octree
+print("Génération de la vue 3D écorchée de l'Octree...")
+xp_3d, yp_3d, zp_3d = 0.50, 0.50, 0.50
+cubes_3d = []
+for i in range(N_base):
+    for j in range(N_base):
+        for k in range(N_base):
+            subdiviser_3d(
+                i * h0, (i + 1) * h0, j * h0, (j + 1) * h0, k * h0, (k + 1) * h0,
+                0, xp_3d, yp_3d, zp_3d, cubes_3d
+            )
+
+def extraire_aretes_cubes(liste_cubes, coupe_ecorchee=True, zoom_rayon=None):
+    segments = []
+    couleurs = []
+    palette = plt.get_cmap("plasma")
+
+    for xmin, xmax, ymin, ymax, zmin, zmax, niv in liste_cubes:
+        xc = 0.5 * (xmin + xmax)
+        yc = 0.5 * (ymin + ymax)
+        zc = 0.5 * (zmin + zmax)
+
+        # on retire un coin du cube pour voir l'intérieur
+        if coupe_ecorchee and (xc > xp_3d and yc < yp_3d and zc > zp_3d):
+            continue
+
+        if zoom_rayon is not None:
+            if (abs(xc - xp_3d) > zoom_rayon or
+                abs(yc - yp_3d) > zoom_rayon or
+                abs(zc - zp_3d) > zoom_rayon):
+                continue
+
+        x0, x1 = xmin * 100, xmax * 100
+        y0, y1 = ymin * 100, ymax * 100
+        z0, z1 = zmin * 100, zmax * 100
+
+        aretes_cube = [
+            [(x0, y0, z0), (x1, y0, z0)], [(x1, y0, z0), (x1, y1, z0)],
+            [(x1, y1, z0), (x0, y1, z0)], [(x0, y1, z0), (x0, y0, z0)],
+            [(x0, y0, z1), (x1, y0, z1)], [(x1, y0, z1), (x1, y1, z1)],
+            [(x1, y1, z1), (x0, y1, z1)], [(x0, y1, z1), (x0, y0, z1)],
+            [(x0, y0, z0), (x0, y0, z1)], [(x1, y0, z0), (x1, y0, z1)],
+            [(x1, y1, z0), (x1, y1, z1)], [(x0, y1, z0), (x0, y1, z1)]
+        ]
+
+        rouge, vert, bleu, _ = palette(niv / niveau_max)
+        alpha = 0.08 + 0.55 * (niv / niveau_max) ** 1.5
+        rgba = (rouge, vert, bleu, alpha)
+
+        segments.extend(aretes_cube)
+        couleurs.extend([rgba] * 12)
+
+    return segments, couleurs
+
+fig2 = plt.figure(figsize=(14, 6.2))
+
+u = np.linspace(0, 2 * np.pi, 24)
+v = np.linspace(0, np.pi, 16)
+xs = xp_3d * 100 + (R0 * 100) * np.outer(np.cos(u), np.sin(v))
+ys = yp_3d * 100 + (R0 * 100) * np.outer(np.sin(u), np.sin(v))
+zs = zp_3d * 100 + (R0 * 100) * np.outer(np.ones(np.size(u)), np.cos(v))
+
+ax_g = fig2.add_subplot(1, 2, 1, projection="3d")
+segs_g, cols_g = extraire_aretes_cubes(cubes_3d, coupe_ecorchee=True, zoom_rayon=None)
+ax_g.add_collection3d(Line3DCollection(segs_g, colors=cols_g, linewidths=0.45))
+ax_g.plot_surface(xs, ys, zs, color="cyan", alpha=0.9)
+ax_g.set_xlim(0, 100)
+ax_g.set_ylim(0, 100)
+ax_g.set_zlim(0, 100)
+ax_g.set_xlabel("x [fm]")
+ax_g.set_ylabel("y [fm]")
+ax_g.set_zlabel("z [fm]")
+ax_g.set_title("Vue 3D globale de l'Octree (coupe écorchée)")
+ax_g.view_init(elev=24, azim=-45)
+
+ax_d = fig2.add_subplot(1, 2, 2, projection="3d")
+segs_d, cols_d = extraire_aretes_cubes(cubes_3d, coupe_ecorchee=True, zoom_rayon=0.05)
+ax_d.add_collection3d(Line3DCollection(segs_d, colors=cols_d, linewidths=0.55))
+ax_d.plot_surface(xs, ys, zs, color="cyan", alpha=0.95)
+ax_d.set_xlim(45, 55)
+ax_d.set_ylim(45, 55)
+ax_d.set_zlim(45, 55)
+ax_d.set_xlabel("x [fm]")
+ax_d.set_ylabel("y [fm]")
+ax_d.set_zlabel("z [fm]")
+ax_d.set_title("Zoom 3D sur le cœur (cubes imbriqués autour du proton)")
+ax_d.view_init(elev=24, azim=-45)
+
+sm = plt.cm.ScalarMappable(cmap="plasma", norm=plt.Normalize(vmin=0, vmax=niveau_max))
+sm.set_array([])
+fig2.colorbar(sm, ax=[ax_g, ax_d], shrink=0.7, pad=0.06,
+              label="Niveau de subdivision 3D (0 = grand cube, 7 = cube minimal)")
+
+plt.savefig("figures/08b_octree_3d_volumetrique.png", dpi=200, bbox_inches="tight")
+plt.close(fig2)
+print("Figure enregistrée : figures/08b_octree_3d_volumetrique.png")
+
+================================================================================
+FICHIER : src\09_animation_synchronisee.py
+================================================================================
+
+import math
+import random
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.animation import FuncAnimation
+from mpl_toolkits.mplot3d.art3d import Line3DCollection
+
+random.seed(42)
+
+# paramètres de la boîte (100 fm) et du proton (1 fm)
+L_phys = 1e-13
+R0_phys = 1e-15
+R0 = R0_phys / L_phys
+
+N_base = 8
+niveau_max = 7
+seuil_eps = 0.25
+
+# position et direction initiales du proton (cachées au maillage)
+xp = random.uniform(0.20, 0.80)
+yp = random.uniform(0.20, 0.80)
+direction = random.uniform(0.0, 2.0 * math.pi)
+
+def deplacer_aleatoirement(x_actuel, y_actuel, dir_actuelle):
+    dir_actuelle = dir_actuelle + random.uniform(-0.85, 0.85)
+    pas = 0.035
+
+    nx = x_actuel + pas * math.cos(dir_actuelle)
+    ny = y_actuel + pas * math.sin(dir_actuelle)
+
+    if nx < 0.08:
+        dir_actuelle = math.pi - dir_actuelle
+        nx = 0.08
+    elif nx > 0.92:
+        dir_actuelle = math.pi - dir_actuelle
+        nx = 0.92
+
+    if ny < 0.08:
+        dir_actuelle = -dir_actuelle
+        ny = 0.08
+    elif ny > 0.92:
+        dir_actuelle = -dir_actuelle
+        ny = 0.92
+
+    return nx, ny, dir_actuelle
+
+def mesurer_potentiel(x, y):
+    dx = x - xp
+    dy = y - yp
+    r = math.sqrt(dx * dx + dy * dy)
+    if r > R0:
+        return 1.0 / r
+    else:
+        return (3.0 - (r / R0) ** 2) / (2.0 * R0)
+
+def valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd):
+    return (
+        (1.0 - xi) * (1.0 - eta) * p_bg
+        + xi * (1.0 - eta) * p_bd
+        + (1.0 - xi) * eta * p_hg
+        + xi * eta * p_hd
+    )
+
+def calculer_erreur_maille(xmin, xmax, ymin, ymax):
+    p_bg = mesurer_potentiel(xmin, ymin)
+    p_bd = mesurer_potentiel(xmax, ymin)
+    p_hg = mesurer_potentiel(xmin, ymax)
+    p_hd = mesurer_potentiel(xmax, ymax)
+
+    points_test = [
+        (0.50, 0.50), (0.25, 0.25), (0.75, 0.25),
+        (0.25, 0.75), (0.75, 0.75), (0.50, 0.00),
+        (0.50, 1.00), (0.00, 0.50), (1.00, 0.50)
+    ]
+
+    erreur_max = 0.0
+    for xi, eta in points_test:
+        x_pt = xmin + xi * (xmax - xmin)
+        y_pt = ymin + eta * (ymax - ymin)
+        phi_plat = valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd)
+        phi_vrai = mesurer_potentiel(x_pt, y_pt)
+        err = abs(phi_vrai - phi_plat)
+        if err > erreur_max:
+            erreur_max = err
+
+    return erreur_max
+
+def subdiviser(xmin, xmax, ymin, ymax, niveau, mailles_finales):
+    erreur = calculer_erreur_maille(xmin, xmax, ymin, ymax)
+
+    if erreur > seuil_eps and niveau < niveau_max:
+        xmid = 0.5 * (xmin + xmax)
+        ymid = 0.5 * (ymin + ymax)
+        subdiviser(xmin, xmid, ymin, ymid, niveau + 1, mailles_finales)
+        subdiviser(xmid, xmax, ymin, ymid, niveau + 1, mailles_finales)
+        subdiviser(xmin, xmid, ymid, ymax, niveau + 1, mailles_finales)
+        subdiviser(xmid, xmax, ymid, ymax, niveau + 1, mailles_finales)
+    else:
+        mailles_finales.append((xmin, xmax, ymin, ymax, niveau))
+
+def generer_maillage_amr():
+    mailles_finales = []
+    largeur_base = 1.0 / N_base
+    for i in range(N_base):
+        for j in range(N_base):
+            subdiviser(
+                i * largeur_base, (i + 1) * largeur_base,
+                j * largeur_base, (j + 1) * largeur_base,
+                0, mailles_finales
+            )
+    return mailles_finales
+
+# préparation de l'animation double (relief 3D à gauche, vue 2D à droite)
+nb_images = 36
+trace_x, trace_y = [], []
+
+grille_1d = np.linspace(0.0, 1.0, 101)
+X_grid, Y_grid = np.meshgrid(grille_1d, grille_1d)
+
+cmap = plt.get_cmap("inferno")
+norm = plt.Normalize(vmin=0.0, vmax=150.0)
+
+fig = plt.figure(figsize=(14, 6.2))
+plt.subplots_adjust(left=0.04, right=0.87, wspace=0.28)
+
+ax_3d = fig.add_subplot(1, 2, 1, projection="3d")
+ax_2d = fig.add_subplot(1, 2, 2)
+
+cax = fig.add_axes([0.90, 0.15, 0.018, 0.70])
+sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+sm.set_array([])
+fig.colorbar(sm, cax=cax, label=r"Potentiel adimensionné $\tilde{\varphi}$")
+
+def mettre_a_jour(frame):
+    global xp, yp, direction
+    ax_3d.clear()
+    ax_2d.clear()
+
+    if frame > 0:
+        xp, yp, direction = deplacer_aleatoirement(xp, yp, direction)
+
+    trace_x.append(xp * 100)
+    trace_y.append(yp * 100)
+
+    mailles = generer_maillage_amr()
+
+    # panneau gauche : surface 3D et grille projetée au sol
+    Z_grid = np.zeros_like(X_grid)
+    for i in range(101):
+        for j in range(101):
+            Z_grid[i, j] = mesurer_potentiel(X_grid[i, j], Y_grid[i, j])
+
+    ax_3d.plot_surface(X_grid * 100, Y_grid * 100, Z_grid, cmap=cmap, norm=norm,
+                       rstride=2, cstride=2, alpha=0.88, antialiased=True)
+
+    segments_sol = []
+    for xmin, xmax, ymin, ymax, niv in mailles:
+        x0, x1, y0, y1 = xmin * 100, xmax * 100, ymin * 100, ymax * 100
+        segments_sol.extend([
+            [(x0, y0, 0), (x1, y0, 0)], [(x1, y0, 0), (x1, y1, 0)],
+            [(x1, y1, 0), (x0, y1, 0)], [(x0, y1, 0), (x0, y0, 0)]
+        ])
+    ax_3d.add_collection3d(Line3DCollection(segments_sol, colors="royalblue", linewidths=0.4, alpha=0.75))
+    ax_3d.plot(trace_x, trace_y, zs=0, zdir="z", color="black", linestyle=":", linewidth=1.2)
+
+    ax_3d.set_xlim(0, 100)
+    ax_3d.set_ylim(0, 100)
+    ax_3d.set_zlim(0, 155)
+    ax_3d.set_xlabel("x [fm]")
+    ax_3d.set_ylabel("y [fm]")
+    ax_3d.set_zlabel(r"Potentiel $\tilde{\varphi}$")
+    ax_3d.set_title("Relief 3D du potentiel & grille au sol")
+    ax_3d.view_init(elev=28, azim=-55)
+
+    # panneau droit : vue 2D de dessus
+    for xmin, xmax, ymin, ymax, niv in mailles:
+        xc = 0.5 * (xmin + xmax)
+        yc = 0.5 * (ymin + ymax)
+        val_phi = mesurer_potentiel(xc, yc)
+
+        carre = plt.Rectangle((xmin * 100, ymin * 100),
+                              (xmax - xmin) * 100, (ymax - ymin) * 100,
+                              facecolor=cmap(norm(val_phi)),
+                              edgecolor="white", linewidth=0.35)
+        ax_2d.add_patch(carre)
+
+    ax_2d.plot(trace_x, trace_y, color="lightgray", linestyle=":", linewidth=1.2,
+               label="Trajectoire aléatoire")
+    proton = plt.Circle((xp * 100, yp * 100), R0 * 100,
+                        fill=False, edgecolor="cyan", linestyle="--", linewidth=1.5,
+                        label="Proton (R0 = 1 fm)")
+    ax_2d.add_patch(proton)
+
+    ax_2d.set_xlim(0, 100)
+    ax_2d.set_ylim(0, 100)
+    ax_2d.set_aspect("equal")
+    ax_2d.set_xlabel("Position x [fm]")
+    ax_2d.set_ylabel("Position y [fm]")
+    ax_2d.set_title(f"Vue 2D AMR — Étape {frame + 1}/{nb_images} ({len(mailles)} mailles)")
+    ax_2d.legend(loc="upper right", fontsize=8.5)
+
+print("Génération de l'animation synchronisée 3D/2D (patiente ~20-25 secondes)...")
+anim = FuncAnimation(fig, mettre_a_jour, frames=nb_images, interval=100, repeat=False)
+anim.save("animations/09_animation_synchronisee_3d_2d.gif", writer="pillow", fps=10)
+plt.close(fig)
+print("Animation enregistrée avec succès dans : animations/09_animation_synchronisee_3d_2d.gif")
+
+================================================================================
+FICHIER : src\10_equilibrage_2_1.py
+================================================================================
+
+import math
+import time
+import matplotlib.pyplot as plt
+from matplotlib.patches import Patch
+from matplotlib.lines import Line2D
+
+# paramètres de la boîte (100 fm) et du proton (1 fm)
+L_phys = 1e-13
+R0_phys = 1e-15
+R0 = R0_phys / L_phys
+
+x_proton, y_proton = 0.42, 0.58
+N_base = 2
+niveau_max = 8
+seuil_eps = 0.8
+
+def potentiel_reg(x, y, xp, yp):
+    dx = x - xp
+    dy = y - yp
+    r = math.sqrt(dx * dx + dy * dy)
+    if r > R0:
+        return 1.0 / r
+    else:
+        return (3.0 - (r / R0) ** 2) / (2.0 * R0)
+
+def valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd):
+    return (
+        (1.0 - xi) * (1.0 - eta) * p_bg
+        + xi * (1.0 - eta) * p_bd
+        + (1.0 - xi) * eta * p_hg
+        + xi * eta * p_hd
+    )
+
+def calculer_erreur_maille(xmin, xmax, ymin, ymax, xp, yp):
+    p_bg = potentiel_reg(xmin, ymin, xp, yp)
+    p_bd = potentiel_reg(xmax, ymin, xp, yp)
+    p_hg = potentiel_reg(xmin, ymax, xp, yp)
+    p_hd = potentiel_reg(xmax, ymax, xp, yp)
+
+    points_test = [
+        (0.50, 0.50), (0.25, 0.25), (0.75, 0.25),
+        (0.25, 0.75), (0.75, 0.75), (0.50, 0.00),
+        (0.50, 1.00), (0.00, 0.50), (1.00, 0.50)
+    ]
+
+    erreur_max = 0.0
+    for xi, eta in points_test:
+        x_pt = xmin + xi * (xmax - xmin)
+        y_pt = ymin + eta * (ymax - ymin)
+        phi_plat = valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd)
+        err = abs(potentiel_reg(x_pt, y_pt, xp, yp) - phi_plat)
+        if err > erreur_max:
+            erreur_max = err
+
+    return erreur_max
+
+def subdiviser(xmin, xmax, ymin, ymax, niveau, xp, yp, mailles_finales):
+    erreur = calculer_erreur_maille(xmin, xmax, ymin, ymax, xp, yp)
+
+    if erreur > seuil_eps and niveau < niveau_max:
+        xmid = 0.5 * (xmin + xmax)
+        ymid = 0.5 * (ymin + ymax)
+        subdiviser(xmin, xmid, ymin, ymid, niveau + 1, xp, yp, mailles_finales)
+        subdiviser(xmid, xmax, ymin, ymid, niveau + 1, xp, yp, mailles_finales)
+        subdiviser(xmin, xmid, ymid, ymax, niveau + 1, xp, yp, mailles_finales)
+        subdiviser(xmid, xmax, ymid, ymax, niveau + 1, xp, yp, mailles_finales)
+    else:
+        # le dernier booléen indique si la maille a été ajoutée par l'équilibrage
+        mailles_finales.append((xmin, xmax, ymin, ymax, niveau, False))
+
+def generer_quadtree_brut(xp, yp):
+    mailles = []
+    h0 = 1.0 / N_base
+    for i in range(N_base):
+        for j in range(N_base):
+            subdiviser(i * h0, (i + 1) * h0, j * h0, (j + 1) * h0, 0, xp, yp, mailles)
+    return mailles
+
+# repère les côtés partagés entre deux mailles ayant >= 2 niveaux d'écart
+def detecter_aretes_interdites(mailles):
+    tol = 1e-9
+    aretes_rouges = []
+
+    for xmin_a, xmax_a, ymin_a, ymax_a, niv_a, _ in mailles:
+        for xmin_b, xmax_b, ymin_b, ymax_b, niv_b, _ in mailles:
+            if niv_b - niv_a < 2:
+                continue
+
+            # contact sur un bord vertical
+            if abs(xmax_a - xmin_b) < tol or abs(xmin_a - xmax_b) < tol:
+                y_bas = max(ymin_a, ymin_b)
+                y_haut = min(ymax_a, ymax_b)
+                if y_haut - y_bas > tol:
+                    if abs(xmax_a - xmin_b) < tol:
+                        x_mur = xmin_b
+                    else:
+                        x_mur = xmax_b
+                    aretes_rouges.append(((x_mur, y_bas), (x_mur, y_haut)))
+
+            # contact sur un bord horizontal
+            if abs(ymax_a - ymin_b) < tol or abs(ymin_a - ymax_b) < tol:
+                x_gauche = max(xmin_a, xmin_b)
+                x_droite = min(xmax_a, xmax_b)
+                if x_droite - x_gauche > tol:
+                    if abs(ymax_a - ymin_b) < tol:
+                        y_mur = ymin_b
+                    else:
+                        y_mur = ymax_b
+                    aretes_rouges.append(((x_gauche, y_mur), (x_droite, y_mur)))
+
+    return aretes_rouges
+
+# découpe en 4 toute maille qui touche un voisin plus fin de 2 niveaux ou plus
+def equilibrer_maillage_2_1(mailles_brutes):
+    tol = 1e-9
+    mailles = list(mailles_brutes)
+    passes = 0
+
+    while True:
+        passes += 1
+        nouvelles_mailles = []
+        a_subdivise = False
+
+        for xmin_a, xmax_a, ymin_a, ymax_a, niv_a, deja_ajoute in mailles:
+            doit_couper = False
+
+            for xmin_b, xmax_b, ymin_b, ymax_b, niv_b, _ in mailles:
+                if niv_b - niv_a >= 2:
+                    if (abs(xmax_a - xmin_b) < tol or abs(xmin_a - xmax_b) < tol) and (
+                        min(ymax_a, ymax_b) - max(ymin_a, ymin_b) > tol
+                    ):
+                        doit_couper = True
+                        break
+                    if (abs(ymax_a - ymin_b) < tol or abs(ymin_a - ymax_b) < tol) and (
+                        min(xmax_a, xmax_b) - max(xmin_a, xmin_b) > tol
+                    ):
+                        doit_couper = True
+                        break
+
+            if doit_couper:
+                a_subdivise = True
+                xmid = 0.5 * (xmin_a + xmax_a)
+                ymid = 0.5 * (ymin_a + ymax_a)
+                nouvelles_mailles.extend([
+                    (xmin_a, xmid, ymin_a, ymid, niv_a + 1, True),
+                    (xmid, xmax_a, ymin_a, ymid, niv_a + 1, True),
+                    (xmin_a, xmid, ymid, ymax_a, niv_a + 1, True),
+                    (xmid, xmax_a, ymid, ymax_a, niv_a + 1, True)
+                ])
+            else:
+                nouvelles_mailles.append((xmin_a, xmax_a, ymin_a, ymax_a, niv_a, deja_ajoute))
+
+        mailles = nouvelles_mailles
+        if not a_subdivise:
+            break
+
+    return mailles, passes - 1
+
+# lancement et bilan
+t0 = time.perf_counter()
+mailles_avant = generer_quadtree_brut(x_proton, y_proton)
+aretes_avant = detecter_aretes_interdites(mailles_avant)
+
+mailles_apres, nb_passes = equilibrer_maillage_2_1(mailles_avant)
+aretes_apres = detecter_aretes_interdites(mailles_apres)
+dt_ms = (time.perf_counter() - t0) * 1000.0
+
+nb_mailles_tampon = 0
+for m in mailles_apres:
+    if m[5]:
+        nb_mailles_tampon += 1
+
+print("--- BILAN DE L'ÉQUILIBRAGE 2:1 DU QUADTREE ---")
+print(f"Mailles avant équilibrage        : {len(mailles_avant)} (dont {len(aretes_avant)} sauts >= 2 niveaux)")
+print(f"Mailles après équilibrage 2:1    : {len(mailles_apres)} (dont {len(aretes_apres)} saut interdit)")
+print(f"Mailles de transition ajoutées   : +{nb_mailles_tampon} mailles en {nb_passes} passes ({dt_ms:.1f} ms)")
+
+fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.5, 6.2))
+
+# panneau gauche : avant équilibrage
+for xmin, xmax, ymin, ymax, niv, _ in mailles_avant:
+    carre = plt.Rectangle((xmin * 100, ymin * 100), (xmax - xmin) * 100, (ymax - ymin) * 100,
+                          facecolor="#161b22", edgecolor="white", linewidth=0.4)
+    ax1.add_patch(carre)
+
+for (x0, y0), (x1, y1) in aretes_avant:
+    ax1.plot([x0 * 100, x1 * 100], [y0 * 100, y1 * 100], color="#ff3b30", linewidth=2.0)
+
+ax1.add_patch(plt.Circle((x_proton * 100, y_proton * 100), R0 * 100,
+                         fill=False, edgecolor="cyan", linestyle="--", linewidth=1.4))
+ax1.set_xlim(0, 100)
+ax1.set_ylim(0, 100)
+ax1.set_aspect("equal")
+ax1.set_xlabel("Position x [fm]")
+ax1.set_ylabel("Position y [fm]")
+ax1.set_title(f"Avant équilibrage ({len(mailles_avant)} mailles — {len(aretes_avant)} sauts interdits)")
+ax1.legend(handles=[
+    Line2D([0], [0], color="#ff3b30", lw=2.2, label="Interface illégale (écart >= 2 niveaux)"),
+    Line2D([0], [0], color="cyan", lw=1.4, ls="--", label="Proton (R0 = 1 fm)")
+], loc="upper right", fontsize=8.5)
+
+# panneau droit : après équilibrage 2:1
+for xmin, xmax, ymin, ymax, niv, est_tampon in mailles_apres:
+    if est_tampon:
+        couleur_fond = "#1f6feb"
+        alpha_fond = 0.45
+    else:
+        couleur_fond = "#161b22"
+        alpha_fond = 1.0
+    carre = plt.Rectangle((xmin * 100, ymin * 100), (xmax - xmin) * 100, (ymax - ymin) * 100,
+                          facecolor=couleur_fond, alpha=alpha_fond, edgecolor="white", linewidth=0.4)
+    ax2.add_patch(carre)
+
+ax2.add_patch(plt.Circle((x_proton * 100, y_proton * 100), R0 * 100,
+                         fill=False, edgecolor="cyan", linestyle="--", linewidth=1.4))
+ax2.set_xlim(0, 100)
+ax2.set_ylim(0, 100)
+ax2.set_aspect("equal")
+ax2.set_xlabel("Position x [fm]")
+ax2.set_ylabel("Position y [fm]")
+ax2.set_title(f"Après équilibrage 2:1 ({len(mailles_apres)} mailles — 0 saut interdit)")
+ax2.legend(handles=[
+    Patch(facecolor="#1f6feb", alpha=0.55, edgecolor="white", label=f"Mailles de transition ajoutées (+{nb_mailles_tampon})"),
+    Line2D([0], [0], color="cyan", lw=1.4, ls="--", label="Proton (R0 = 1 fm)")
+], loc="upper right", fontsize=8.5)
+
+plt.tight_layout()
+plt.savefig("figures/10_equilibrage_2_1.png", dpi=200, bbox_inches="tight")
+plt.close(fig)
+print("Figure enregistrée : figures/10_equilibrage_2_1.png")
+
+================================================================================
+FICHIER : src\11_diffusion_rutherford_amr.py
+================================================================================
+
+import math
+import matplotlib.pyplot as plt
+from matplotlib.animation import FuncAnimation
+
+# paramètres de la boîte (100 fm) et des deux protons (1 fm)
+L_phys = 1e-13
+R0_phys = 1e-15
+R0 = R0_phys / L_phys
+
+# noyau cible fixe au centre de la boîte
+x_cible, y_cible = 0.50, 0.50
+
+# conditions initiales du proton projectile tiré depuis la gauche
+x0_proj = 0.12
+param_impact = 0.08
+y0_proj = y_cible + param_impact
+vx0_proj = 1.0
+vy0_proj = 0.0
+kappa = 0.05
+
+# réglages du maillage adaptatif
+N_base = 8
+niveau_max = 7
+seuil_eps = 0.25
+
+def potentiel_unitaire(x, y, xp, yp):
+    dx = x - xp
+    dy = y - yp
+    r = math.sqrt(dx * dx + dy * dy)
+    if r > R0:
+        return 1.0 / r
+    else:
+        return (3.0 - (r / R0) ** 2) / (2.0 * R0)
+
+def potentiel_total(x, y, x_proj, y_proj):
+    return (
+        potentiel_unitaire(x, y, x_cible, y_cible)
+        + potentiel_unitaire(x, y, x_proj, y_proj)
+    )
+
+def valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd):
+    return (
+        (1.0 - xi) * (1.0 - eta) * p_bg
+        + xi * (1.0 - eta) * p_bd
+        + (1.0 - xi) * eta * p_hg
+        + xi * eta * p_hd
+    )
+
+def calculer_erreur_maille(xmin, xmax, ymin, ymax, x_proj, y_proj):
+    p_bg = potentiel_total(xmin, ymin, x_proj, y_proj)
+    p_bd = potentiel_total(xmax, ymin, x_proj, y_proj)
+    p_hg = potentiel_total(xmin, ymax, x_proj, y_proj)
+    p_hd = potentiel_total(xmax, ymax, x_proj, y_proj)
+
+    points_test = [
+        (0.50, 0.50), (0.25, 0.25), (0.75, 0.25),
+        (0.25, 0.75), (0.75, 0.75), (0.50, 0.00),
+        (0.50, 1.00), (0.00, 0.50), (1.00, 0.50)
+    ]
+
+    erreur_max = 0.0
+    for xi, eta in points_test:
+        x_pt = xmin + xi * (xmax - xmin)
+        y_pt = ymin + eta * (ymax - ymin)
+        phi_plat = valeur_sur_dalle_plate(xi, eta, p_bg, p_bd, p_hg, p_hd)
+        err = abs(potentiel_total(x_pt, y_pt, x_proj, y_proj) - phi_plat)
+        if err > erreur_max:
+            erreur_max = err
+
+    return erreur_max
+
+def subdiviser(xmin, xmax, ymin, ymax, niveau, x_proj, y_proj, mailles_finales):
+    erreur = calculer_erreur_maille(xmin, xmax, ymin, ymax, x_proj, y_proj)
+
+    if erreur > seuil_eps and niveau < niveau_max:
+        xmid = 0.5 * (xmin + xmax)
+        ymid = 0.5 * (ymin + ymax)
+        subdiviser(xmin, xmid, ymin, ymid, niveau + 1, x_proj, y_proj, mailles_finales)
+        subdiviser(xmid, xmax, ymin, ymid, niveau + 1, x_proj, y_proj, mailles_finales)
+        subdiviser(xmin, xmid, ymid, ymax, niveau + 1, x_proj, y_proj, mailles_finales)
+        subdiviser(xmid, xmax, ymid, ymax, niveau + 1, x_proj, y_proj, mailles_finales)
+    else:
+        mailles_finales.append((xmin, xmax, ymin, ymax, niveau))
+
+def generer_maillage_amr(x_proj, y_proj):
+    mailles = []
+    h0 = 1.0 / N_base
+    for i in range(N_base):
+        for j in range(N_base):
+            subdiviser(i * h0, (i + 1) * h0, j * h0, (j + 1) * h0, 0, x_proj, y_proj, mailles)
+    return mailles
+
+# calcule la force répulsive directement sur la maille AMR contenant le projectile
+def calculer_acceleration_sur_amr(xp, yp, mailles):
+    for xmin, xmax, ymin, ymax, niv in mailles:
+        if xmin <= xp <= xmax and ymin <= yp <= ymax:
+            hx = xmax - xmin
+            hy = ymax - ymin
+            xi = (xp - xmin) / hx
+            eta = (yp - ymin) / hy
+
+            p_bg = potentiel_unitaire(xmin, ymin, x_cible, y_cible)
+            p_bd = potentiel_unitaire(xmax, ymin, x_cible, y_cible)
+            p_hg = potentiel_unitaire(xmin, ymax, x_cible, y_cible)
+            p_hd = potentiel_unitaire(xmax, ymax, x_cible, y_cible)
+
+            dphi_dx = ((1.0 - eta) * (p_bd - p_bg) + eta * (p_hd - p_hg)) / hx
+            dphi_dy = ((1.0 - xi) * (p_hg - p_bg) + xi * (p_hd - p_bd)) / hy
+
+            return -kappa * dphi_dx, -kappa * dphi_dy
+
+    return 0.0, 0.0
+
+# trajectoire théorique exacte pour comparaison
+def calcul_trajectoire_theorique(duree_totale, dt_ref=1e-4):
+    xt, yt = x0_proj, y0_proj
+    vxt, vyt = vx0_proj, vy0_proj
+    nb_pas = int(duree_totale / dt_ref)
+    xs, ys = [xt * 100], [yt * 100]
+
+    for _ in range(nb_pas):
+        dx, dy = xt - x_cible, yt - y_cible
+        r3 = (dx ** 2 + dy ** 2) ** 1.5
+        ax1, ay1 = kappa * dx / r3, kappa * dy / r3
+
+        xt += vxt * dt_ref + 0.5 * ax1 * dt_ref ** 2
+        yt += vyt * dt_ref + 0.5 * ay1 * dt_ref ** 2
+
+        dx2, dy2 = xt - x_cible, yt - y_cible
+        r3_2 = (dx2 ** 2 + dy2 ** 2) ** 1.5
+        ax2, ay2 = kappa * dx2 / r3_2, kappa * dy2 / r3_2
+
+        vxt += 0.5 * (ax1 + ax2) * dt_ref
+        vyt += 0.5 * (ay1 + ay2) * dt_ref
+        xs.append(xt * 100)
+        ys.append(yt * 100)
+
+    return xs, ys
+
+# paramètres de la simulation temporelle
+nb_images = 36
+duree_simu = 0.88
+dt_image = duree_simu / nb_images
+sous_pas = 6
+dt = dt_image / sous_pas
+
+x_theo, y_theo = calcul_trajectoire_theorique(duree_simu)
+
+xp, yp = x0_proj, y0_proj
+vxp, vyp = vx0_proj, vy0_proj
+hist_x, hist_y = [xp * 100], [yp * 100]
+
+def calculer_energies(x, y, vx, vy):
+    ec = 0.5 * (vx ** 2 + vy ** 2)
+    ep = kappa * potentiel_unitaire(x, y, x_cible, y_cible)
+    return ec, ep, ec + ep
+
+ec0, ep0, etot0 = calculer_energies(x0_proj, y0_proj, vx0_proj, vy0_proj)
+hist_ec = [ec0]
+hist_ep = [ep0]
+hist_etot = [etot0]
+
+cmap = plt.get_cmap("inferno")
+norm = plt.Normalize(vmin=0.0, vmax=150.0)
+
+fig, ax = plt.subplots(figsize=(6.8, 6.5))
+sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+sm.set_array([])
+fig.colorbar(sm, ax=ax, label=r"Potentiel total adimensionné $\tilde{\varphi}$")
+
+def mettre_a_jour(frame):
+    global xp, yp, vxp, vyp
+    ax.clear()
+
+    if frame > 0:
+        for _ in range(sous_pas):
+            mailles_step = generer_maillage_amr(xp, yp)
+            ax1, ay1 = calculer_acceleration_sur_amr(xp, yp, mailles_step)
+
+            xp += vxp * dt + 0.5 * ax1 * dt ** 2
+            yp += vyp * dt + 0.5 * ay1 * dt ** 2
+
+            mailles_step2 = generer_maillage_amr(xp, yp)
+            ax2, ay2 = calculer_acceleration_sur_amr(xp, yp, mailles_step2)
+
+            vxp += 0.5 * (ax1 + ax2) * dt
+            vyp += 0.5 * (ay1 + ay2) * dt
+
+        hist_x.append(xp * 100)
+        hist_y.append(yp * 100)
+        ec_courant, ep_courant, etot_courant = calculer_energies(xp, yp, vxp, vyp)
+        hist_ec.append(ec_courant)
+        hist_ep.append(ep_courant)
+        hist_etot.append(etot_courant)
+
+    mailles = generer_maillage_amr(xp, yp)
+
+    for xmin, xmax, ymin, ymax, niv in mailles:
+        xc = 0.5 * (xmin + xmax)
+        yc = 0.5 * (ymin + ymax)
+        val_phi = potentiel_total(xc, yc, xp, yp)
+        carre = plt.Rectangle((xmin * 100, ymin * 100),
+                              (xmax - xmin) * 100, (ymax - ymin) * 100,
+                              facecolor=cmap(norm(val_phi)),
+                              edgecolor="white", linewidth=0.35)
+        ax.add_patch(carre)
+
+    ax.plot(x_theo, y_theo, color="white", linestyle="--", linewidth=1.3,
+            alpha=0.85, label="Hyperbole théorique exacte")
+    ax.plot(hist_x, hist_y, color="cyan", linewidth=2.0,
+            label="Trajectoire calculée sur AMR")
+
+    ax.quiver(xp * 100, yp * 100, vxp * 9, vyp * 9, color="lime",
+              angles="xy", scale_units="xy", scale=1, width=0.007, zorder=6,
+              label="Vecteur vitesse")
+
+    ax.add_patch(plt.Circle((x_cible * 100, y_cible * 100), R0 * 100,
+                            fill=False, edgecolor="gold", linewidth=1.8, label="Noyau cible fixe"))
+    ax.add_patch(plt.Circle((xp * 100, yp * 100), R0 * 100,
+                            fill=False, edgecolor="cyan", linestyle="--", linewidth=1.6, label="Proton projectile"))
+
+    ax.set_xlim(0, 100)
+    ax.set_ylim(0, 100)
+    ax.set_aspect("equal")
+    ax.set_xlabel("Position x [fm]")
+    ax.set_ylabel("Position y [fm]")
+    ax.set_title(f"Diffusion de Rutherford sur AMR — Étape {frame + 1}/{nb_images} ({len(mailles)} mailles)")
+    ax.legend(loc="lower right", fontsize=8)
+
+print("Simulation couplée de Rutherford en cours (patiente ~25 secondes)...")
+anim = FuncAnimation(fig, mettre_a_jour, frames=nb_images, interval=100, repeat=False)
+anim.save("animations/11_diffusion_rutherford_amr.gif", writer="pillow", fps=10)
+
+mettre_a_jour(nb_images - 1)
+plt.savefig("figures/11_trajectoire_rutherford_amr.png", dpi=200, bbox_inches="tight")
+plt.close(fig)
+
+# graphique de conservation de l'énergie mécanique
+t_axe = []
+derive_rel_pct = []
+for i in range(len(hist_etot)):
+    t_axe.append(i * dt_image)
+    derive_rel_pct.append(abs(hist_etot[i] - etot0) / etot0 * 100.0)
+
+fig_e, (ax_e1, ax_e2) = plt.subplots(2, 1, figsize=(8, 6.2), sharex=True)
+
+ax_e1.plot(t_axe, hist_ec, color="royalblue", linewidth=1.8, label=r"Énergie cinétique $E_c$")
+ax_e1.plot(t_axe, hist_ep, color="darkorange", linewidth=1.8, label=r"Énergie potentielle $E_p$")
+ax_e1.plot(t_axe, hist_etot, color="crimson", linestyle="--", linewidth=2.0, label=r"Énergie totale $E_{\mathrm{tot}} = E_c + E_p$")
+ax_e1.set_ylabel("Énergie adimensionnée")
+ax_e1.set_title("Échange énergétique lors de la diffusion de Rutherford sur AMR")
+ax_e1.legend()
+ax_e1.grid(True, alpha=0.3)
+
+ax_e2.plot(t_axe, derive_rel_pct, color="seagreen", linewidth=1.8, label=r"Dérive relative $|E(t) - E_0| / E_0$")
+ax_e2.set_xlabel("Temps adimensionné")
+ax_e2.set_ylabel("Écart relatif [%]")
+ax_e2.set_title("Conservation de l'énergie mécanique (Velocity-Verlet sur dalles AMR)")
+ax_e2.legend()
+ax_e2.grid(True, alpha=0.3)
+
+plt.tight_layout()
+plt.savefig("figures/11b_conservation_energie_rutherford.png", dpi=200, bbox_inches="tight")
+plt.close(fig_e)
+
+angle_deg = math.degrees(math.atan2(vyp, vxp))
+ecart_final_fm = math.hypot(hist_x[-1] - x_theo[-1], hist_y[-1] - y_theo[-1])
+print("--- BILAN DU COUPLAGE PHYSIQUE DE RUTHERFORD ---")
+print(f"Angle de déviation final mesuré : {angle_deg:.2f}°")
+print(f"Écart final vs théorie exacte   : {ecart_final_fm:.3f} fm")
+print("Fichiers générés : animations/11_diffusion_rutherford_amr.gif et figures/11_trajectoire_rutherford_amr.png")
+print(f"Dérive énergétique maximale     : {max(derive_rel_pct):.3f} %")
